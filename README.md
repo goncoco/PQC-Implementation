@@ -69,7 +69,7 @@ Security levels come from `claimed_nist_level` in liboqs. Dilithium and SPHINCS+
 ### Running the benchmarks
 
 ```bash
-.venv/bin/python tests_tfg.py --iterations 1000 --out results_new
+.venv/bin/python benchmark.py --iterations 1000 --out results_new
 ```
 
 Each algorithm's sign and verify, or encapsulation + AES and decapsulation + AES over a 2 KiB message, is timed with `time.perf_counter`. Algorithms not available in the installed liboqs are skipped with a warning, key pairs are generated if missing, and every JSON records the liboqs, Python, OS and CPU versions. The committed results predate this metadata.
