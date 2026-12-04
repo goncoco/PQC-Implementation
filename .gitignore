@@ -1,0 +1,18 @@
+# Keys and outputs generated at runtime by tfg.py / tests_tfg.py
+users/
+sigs/
+encrypted/
+decrypted/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Editors
+*.swp
+*.swo
