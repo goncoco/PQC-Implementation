@@ -63,7 +63,7 @@ Security levels come from `claimed_nist_level` in liboqs. Dilithium and SPHINCS+
 
 `graphs.py` produces two kinds of chart:
 
-- `{kem,sig}_level{N}.png` compares every algorithm of the same NIST level (mean with 95% CI, data from `results/`).
+- `{kem,sig}_level{N}.png` compares every algorithm of the same NIST level (mean with 95% CI, data from `results/`). These use a logarithmic time axis because timings within a level span several orders of magnitude.
 - `{mlkem,dilithium}_{ci95,stdev}_{100,1000}.png` shows how ML-KEM and Dilithium scale with the parameter set, for the 100 and 1000 iteration runs (`results_100/`, `results_1k/`), with error bars for either the 95% CI of the mean or ±1 standard deviation.
 
 ### Running the benchmarks

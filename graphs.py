@@ -13,7 +13,7 @@ def compute_ci95(stdev, n):
     return 1.96 * stdev / math.sqrt(n)
 
 def plot_benchmark_bars(json_files, algorithms, operation_labels, title, ylabel, output_file,
-                        source_dir=results_dir, error="ci95"):
+                        source_dir=results_dir, error="ci95", log_scale=False):
     # error="ci95": 95% confidence interval of the mean; error="stdev": +/- one standard deviation
     means = {label: [] for label in operation_labels}
     errors = {label: [] for label in operation_labels}
@@ -46,6 +46,11 @@ def plot_benchmark_bars(json_files, algorithms, operation_labels, title, ylabel,
             label=label
         )
 
+    if log_scale:
+        # Timings within a level span several orders of magnitude (e.g. SPHINCS+
+        # vs MAYO signing); on a linear axis the fast algorithms are invisible.
+        ax.set_yscale("log")
+        ylabel = ylabel.replace("(ms)", "(ms, log scale)")
     ax.set_ylabel(ylabel)
     ax.set_title(title)
     ax.set_xticks(list(x))
@@ -87,7 +92,8 @@ for (kind, level), algorithms in sorted(groups.items()):
         operation_labels=operations,
         title=title,
         ylabel="Time (ms)",
-        output_file=f"{kind}_level{level}.png"
+        output_file=f"{kind}_level{level}.png",
+        log_scale=True,
     )
 
 # Per-family charts: how cost grows with the parameter set, for the 100 and
