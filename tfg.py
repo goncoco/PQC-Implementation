@@ -9,14 +9,59 @@ import oqs
 import os
 import time
 from Crypto.Cipher import AES
-from Crypto.Util.Padding import pad, unpad
+from Crypto.Hash import SHA256
+from Crypto.Protocol.KDF import HKDF
 from statistics import mean
 
-# Creation of directories
-os.makedirs("users", exist_ok=True)
-os.makedirs("sigs", exist_ok=True)
-os.makedirs("encrypted", exist_ok=True)
-os.makedirs("decrypted", exist_ok=True)
+#------------------------------------------------------------------------
+
+# Encrypted file format (all lengths in bytes):
+#   version (1) | KEM ciphertext | nonce (12) | AES-256-GCM ciphertext | tag (16)
+# version and KEM ciphertext are not encrypted but are authenticated as
+# associated data, so tampering with any byte of the file makes decryption fail.
+FORMAT_VERSION = 1
+NONCE_LEN = 12
+TAG_LEN = 16
+KEY_LEN = 32
+
+
+def derive_key(shared_secret, kem_alg):
+    # The KEM shared secret length depends on the algorithm (e.g. 16 bytes for
+    # FrodoKEM-640, 32 for ML-KEM), so it is never used directly as an AES key.
+    # HKDF always yields a 32-byte key and binds it to this use and this KEM.
+    info = b"tfg-pqc file encryption v1|" + kem_alg.encode()
+    return HKDF(shared_secret, KEY_LEN, salt=b"", hashmod=SHA256, context=info)
+
+
+def encrypt_bytes(kem_alg, kem_pub, data):
+    with oqs.KeyEncapsulation(kem_alg) as kem:
+        kem_ct, ss = kem.encap_secret(kem_pub)
+
+    header = bytes([FORMAT_VERSION]) + kem_ct
+    nonce = os.urandom(NONCE_LEN)
+    cipher = AES.new(derive_key(ss, kem_alg), AES.MODE_GCM, nonce=nonce, mac_len=TAG_LEN)
+    cipher.update(header)
+    ciphertext, tag = cipher.encrypt_and_digest(data)
+    return header + nonce + ciphertext + tag
+
+
+def decrypt_bytes(kem_alg, kem_priv, blob):
+    # Raises ValueError if the file is malformed or has been modified.
+    with oqs.KeyEncapsulation(kem_alg, secret_key=kem_priv) as kem:
+        ct_len = kem.details["length_ciphertext"]
+        if len(blob) < 1 + ct_len + NONCE_LEN + TAG_LEN:
+            raise ValueError("Encrypted file is too short")
+        if blob[0] != FORMAT_VERSION:
+            raise ValueError(f"Unsupported file format version {blob[0]}")
+        header = blob[:1 + ct_len]
+        ss = kem.decap_secret(header[1:])
+
+    nonce = blob[len(header):len(header) + NONCE_LEN]
+    ciphertext = blob[len(header) + NONCE_LEN:-TAG_LEN]
+    tag = blob[-TAG_LEN:]
+    cipher = AES.new(derive_key(ss, kem_alg), AES.MODE_GCM, nonce=nonce, mac_len=TAG_LEN)
+    cipher.update(header)
+    return cipher.decrypt_and_verify(ciphertext, tag)
 
 #------------------------------------------------------------------------
 
@@ -143,19 +188,13 @@ def encrypt_file(username, infile, outfile):
         with open(f"{user_dir}/kem_pub.bin", "rb") as f:
             kem_pub = f.read()
 
-        with oqs.KeyEncapsulation(kem_alg) as kem:
-            ct, ss = kem.encap_secret(kem_pub)
-
         with open(infile, "rb") as f:
             data = f.read()
 
-        key = ss[:32]
-        iv = bytes(16)
-        cipher = AES.new(key, AES.MODE_CBC, iv)
-        encrypted = cipher.encrypt(pad(data, 16))
+        encrypted = encrypt_bytes(kem_alg, kem_pub, data)
 
         with open(f"encrypted/{outfile}", "wb") as f:
-            f.write(ct + encrypted)
+            f.write(encrypted)
 
         print(f"{GREEN}File encrypted as 'encrypted/{outfile}' using {kem_alg}.{RESET}")
     except FileNotFoundError:
@@ -175,19 +214,12 @@ def decrypt_file(username, infile, outfile):
         with open(f"encrypted/{infile}", "rb") as f:
             full_data = f.read()
 
-        with oqs.KeyEncapsulation(kem_alg) as kem:
-            ct_len = len(kem.encap_secret(kem.generate_keypair())[0])
-
-        kem_ct = full_data[:ct_len]
-        encrypted = full_data[ct_len:]
-
-        with oqs.KeyEncapsulation(kem_alg, secret_key=kem_priv) as kem:
-            ss = kem.decap_secret(kem_ct)
-
-        key = ss[:32]
-        iv = bytes(16)
-        cipher = AES.new(key, AES.MODE_CBC, iv)
-        decrypted = unpad(cipher.decrypt(encrypted), 16)
+        try:
+            decrypted = decrypt_bytes(kem_alg, kem_priv, full_data)
+        except ValueError:
+            # Nothing is written: a modified file must not yield any plaintext.
+            print(f"{RED}Decryption failed: the file is corrupted, was modified, or was not encrypted for '{username}'.{RESET}")
+            return
 
         with open(f"decrypted/{outfile}", "wb") as f:
             f.write(decrypted)
@@ -285,17 +317,9 @@ def benchmark_encrypt_full(username, infile):
             data = f.read()
 
         start = time.perf_counter()
-
-        with oqs.KeyEncapsulation(kem_alg) as kem:
-            ct, ss = kem.encap_secret(kem_pub)
-
-        key = ss[:32]
-        iv = bytes(16)
-        cipher = AES.new(key, AES.MODE_CBC, iv)
-        cipher.encrypt(pad(data, 16))
-
+        encrypt_bytes(kem_alg, kem_pub, data)
         end = time.perf_counter()
-        print(f"{BLUE}Full encryption (encap + AES) with {kem_alg}: {(end - start) * 1000:.2f} ms{RESET}")
+        print(f"{BLUE}Full encryption (encap + AES-GCM) with {kem_alg}: {(end - start) * 1000:.2f} ms{RESET}")
     except Exception as e:
         print(f"{RED}Benchmark encrypt full failed: {e}{RESET}")
 
@@ -311,23 +335,10 @@ def benchmark_decrypt_full(username, infile):
         with open(f"encrypted/{infile}", "rb") as f:
             full_data = f.read()
 
-        with oqs.KeyEncapsulation(kem_alg) as kem:
-            ct_len = len(kem.encap_secret(kem.generate_keypair())[0])
-        kem_ct = full_data[:ct_len]
-        encrypted = full_data[ct_len:]
-
         start = time.perf_counter()
-
-        with oqs.KeyEncapsulation(kem_alg, secret_key=kem_priv) as kem:
-            ss = kem.decap_secret(kem_ct)
-
-        key = ss[:32]
-        iv = bytes(16)
-        cipher = AES.new(key, AES.MODE_CBC, iv)
-        unpad(cipher.decrypt(encrypted), 16)
-
+        decrypt_bytes(kem_alg, kem_priv, full_data)
         end = time.perf_counter()
-        print(f"{BLUE}Full decryption (decap + AES) with {kem_alg}: {(end - start) * 1000:.2f} ms{RESET}")
+        print(f"{BLUE}Full decryption (decap + AES-GCM) with {kem_alg}: {(end - start) * 1000:.2f} ms{RESET}")
     except Exception as e:
         print(f"{RED}Benchmark decrypt full failed: {e}{RESET}")
 
@@ -368,21 +379,12 @@ def benchmark_massive(username, infile, iterations=100):
                 verify_times.append((t1 - t0) * 1000)
 
             t0 = time.perf_counter()
-            with oqs.KeyEncapsulation(kem_alg) as kem:
-                ct, ss = kem.encap_secret(kem_pub)
-            key = ss[:32]
-            iv = bytes(16)
-            cipher = AES.new(key, AES.MODE_CBC, iv)
-            encrypted_data = cipher.encrypt(pad(data, 16))
+            encrypted_data = encrypt_bytes(kem_alg, kem_pub, data)
             t1 = time.perf_counter()
             enc_times.append((t1 - t0) * 1000)
 
             t0 = time.perf_counter()
-            with oqs.KeyEncapsulation(kem_alg, secret_key=kem_priv) as kem:
-                ss2 = kem.decap_secret(ct)
-            key = ss2[:32]
-            cipher = AES.new(key, AES.MODE_CBC, iv)
-            unpad(cipher.decrypt(encrypted_data), 16)
+            decrypt_bytes(kem_alg, kem_priv, encrypted_data)
             t1 = time.perf_counter()
             dec_times.append((t1 - t0) * 1000)
 
@@ -402,6 +404,9 @@ def benchmark_massive(username, infile, iterations=100):
 
 #main menu
 def main():
+    for d in ("users", "sigs", "encrypted", "decrypted"):
+        os.makedirs(d, exist_ok=True)
+
     while True:
         print(f"{YELLOW}\nPQC SECURE SYSTEM{RESET}")
         print("1. Create user")
