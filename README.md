@@ -5,7 +5,7 @@
 Code from my bachelor's thesis (TFG). It has two parts:
 
 - **Benchmarks** of post-quantum KEMs (ML-KEM, BIKE, FrodoKEM) and signature schemes (ML-DSA, Dilithium, Falcon, SPHINCS+, MAYO, CROSS) using [liboqs-python](https://github.com/open-quantum-safe/liboqs-python), plus the scripts that turn the results into charts and LaTeX tables.
-- **`tfg.py`**, an interactive CLI to create users with post-quantum key pairs, sign and verify files, and encrypt and decrypt files (KEM + AES-256-GCM).
+- **`tfg.py`**, an interactive CLI to create users with post-quantum key pairs, sign and verify files, and encrypt and decrypt files with a hybrid X25519 + ML-KEM-768 key exchange (or any single liboqs KEM) and AES-256-GCM.
 
 ## Key results
 
@@ -45,13 +45,18 @@ PATH=$PWD/.venv/bin:$PATH .venv/bin/python -c "import oqs; print(oqs.oqs_version
 
 The menu lets you create a user (choosing a signature algorithm and a KEM), sign and verify files, encrypt a file for a user and decrypt it with their private key, show key sizes and run quick benchmarks. Keys go to `users/<name>/`, signatures to `sigs/`, and encrypted and decrypted files to `encrypted/` and `decrypted/`.
 
-Encrypted file format:
+### Hybrid encryption
+
+The default KEM is `X25519+ML-KEM-768`, the same combination that Chrome and OpenSSH use to protect key exchange against future quantum computers. A file key depends on two shared secrets: one from ML-KEM-768 and one from an ephemeral X25519 exchange with the recipient. Reading the file requires breaking both: X25519 still protects it if a flaw is found in ML-KEM, which is young, and ML-KEM protects it against a quantum computer that breaks X25519. Any single liboqs KEM can also be chosen.
+
+The AES-256 key is derived with HKDF-SHA256 from both secrets, together with the file header and the recipient's X25519 public key, so pieces of different files cannot be combined. Encrypted file formats:
 
 ```
-version (1 byte) | KEM ciphertext | nonce (12) | AES-256-GCM ciphertext | tag (16)
+hybrid:     version 2 | X25519 ephemeral public key (32) | ML-KEM-768 ciphertext | nonce (12) | AES-256-GCM ciphertext | tag (16)
+single KEM: version 1 | KEM ciphertext | nonce (12) | AES-256-GCM ciphertext | tag (16)
 ```
 
-The AES key is derived from the KEM shared secret with HKDF-SHA256. The version byte and the KEM ciphertext are authenticated as associated data, so modifying any byte of the file makes decryption fail, and in that case nothing is written.
+Everything before the nonce is authenticated as associated data, so modifying any byte of the file makes decryption fail, and in that case nothing is written. The tests check this for every region of both formats, and that decryption fails if either shared secret is wrong.
 
 Tests:
 
@@ -103,3 +108,4 @@ The KEM benchmark still uses AES-CBC with a fixed IV, as when the results were m
 - **Security levels.** The tables guessed the NIST level from the algorithm name, which mislabelled some algorithms (e.g. ML-KEM-1024 as Level 1), and the charts grouped signatures by hand with errors (Falcon-1024 and MAYO-2 in the level 3 chart, ML-DSA-44 in level 1). Levels now come from liboqs and the charts are grouped by real level, adding a level 2 signature chart (Dilithium2, ML-DSA-44).
 - **Boxplots.** They discarded every sample outside mean ± 95% CI of the mean, which removed most of the data (975 of 1000 samples for Dilithium2 signing). They now show all samples with standard 1.5 IQR whiskers.
 - **CLI encryption.** Files were encrypted with AES-CBC, an all-zero IV and no integrity check, and the AES key was the first 32 bytes of the shared secret, which made it AES-128 or AES-192 for FrodoKEM-640 and FrodoKEM-976. It now uses HKDF-SHA256 and AES-256-GCM with a random nonce, and a test checks that flipping a single bit makes decryption fail.
+- **Hybrid key exchange.** The CLI adds `X25519+ML-KEM-768` as its default KEM (it was Kyber512).

@@ -10,58 +10,133 @@ import os
 import time
 from Crypto.Cipher import AES
 from Crypto.Hash import SHA256
+from Crypto.Protocol.DH import import_x25519_private_key, import_x25519_public_key, key_agreement
 from Crypto.Protocol.KDF import HKDF
+from Crypto.PublicKey import ECC
 from statistics import mean
 
 #------------------------------------------------------------------------
 
-# Encrypted file format (all lengths in bytes):
-#   version (1) | KEM ciphertext | nonce (12) | AES-256-GCM ciphertext | tag (16)
-# version and KEM ciphertext are not encrypted but are authenticated as
-# associated data, so tampering with any byte of the file makes decryption fail.
-FORMAT_VERSION = 1
+# Encrypted file formats (all lengths in bytes):
+#   v1, single KEM: version (1) | KEM ciphertext | nonce (12) | AES-256-GCM ciphertext | tag (16)
+#   v2, hybrid:     version (1) | X25519 ephemeral public key (32) | ML-KEM-768 ciphertext
+#                   | nonce (12) | AES-256-GCM ciphertext | tag (16)
+# Everything before the nonce is the header: it is not encrypted but is
+# authenticated as associated data, so tampering with any byte of the file
+# makes decryption fail.
+FORMAT_SINGLE = 1
+FORMAT_HYBRID = 2
 NONCE_LEN = 12
 TAG_LEN = 16
 KEY_LEN = 32
 
+# Hybrid KEM: the file key depends on both an X25519 and an ML-KEM-768 shared
+# secret, so an attacker has to break both (as in TLS X25519MLKEM768).
+HYBRID_KEM = "X25519+ML-KEM-768"
+HYBRID_PQ_KEM = "ML-KEM-768"
+X25519_LEN = 32
 
-def derive_key(shared_secret, kem_alg):
+
+def derive_key(shared_secret, kem_alg, context=b""):
     # The KEM shared secret length depends on the algorithm (e.g. 16 bytes for
     # FrodoKEM-640, 32 for ML-KEM), so it is never used directly as an AES key.
     # HKDF always yields a 32-byte key and binds it to this use and this KEM.
-    info = b"tfg-pqc file encryption v1|" + kem_alg.encode()
+    info = b"tfg-pqc file encryption v1|" + kem_alg.encode() + context
     return HKDF(shared_secret, KEY_LEN, salt=b"", hashmod=SHA256, context=info)
 
 
-def encrypt_bytes(kem_alg, kem_pub, data):
-    with oqs.KeyEncapsulation(kem_alg) as kem:
-        kem_ct, ss = kem.encap_secret(kem_pub)
-
-    header = bytes([FORMAT_VERSION]) + kem_ct
+def _seal(key, header, data):
     nonce = os.urandom(NONCE_LEN)
-    cipher = AES.new(derive_key(ss, kem_alg), AES.MODE_GCM, nonce=nonce, mac_len=TAG_LEN)
+    cipher = AES.new(key, AES.MODE_GCM, nonce=nonce, mac_len=TAG_LEN)
     cipher.update(header)
     ciphertext, tag = cipher.encrypt_and_digest(data)
     return header + nonce + ciphertext + tag
 
 
+def _open(key, header, body):
+    # body = nonce | ciphertext | tag; raises ValueError if authentication fails
+    cipher = AES.new(key, AES.MODE_GCM, nonce=body[:NONCE_LEN], mac_len=TAG_LEN)
+    cipher.update(header)
+    return cipher.decrypt_and_verify(body[NONCE_LEN:-TAG_LEN], body[-TAG_LEN:])
+
+
+def _x25519(**keys):
+    return key_agreement(kdf=lambda shared: shared, **keys)
+
+
+def generate_kem_keypair(kem_alg):
+    """Returns (public, private) as bytes; hybrid keys are X25519 || ML-KEM-768."""
+    if kem_alg == HYBRID_KEM:
+        x_priv = ECC.generate(curve="Curve25519")
+        with oqs.KeyEncapsulation(HYBRID_PQ_KEM) as kem:
+            pq_pub = kem.generate_keypair()
+            pq_priv = kem.export_secret_key()
+        return (x_priv.public_key().export_key(format="raw") + pq_pub,
+                x_priv.seed + pq_priv)
+    with oqs.KeyEncapsulation(kem_alg) as kem:
+        return kem.generate_keypair(), kem.export_secret_key()
+
+
+def encrypt_bytes(kem_alg, kem_pub, data):
+    if kem_alg == HYBRID_KEM:
+        return _encrypt_hybrid(kem_pub, data)
+
+    with oqs.KeyEncapsulation(kem_alg) as kem:
+        kem_ct, ss = kem.encap_secret(kem_pub)
+    header = bytes([FORMAT_SINGLE]) + kem_ct
+    return _seal(derive_key(ss, kem_alg), header, data)
+
+
 def decrypt_bytes(kem_alg, kem_priv, blob):
     # Raises ValueError if the file is malformed or has been modified.
-    with oqs.KeyEncapsulation(kem_alg, secret_key=kem_priv) as kem:
-        ct_len = kem.details["length_ciphertext"]
-        if len(blob) < 1 + ct_len + NONCE_LEN + TAG_LEN:
-            raise ValueError("Encrypted file is too short")
-        if blob[0] != FORMAT_VERSION:
-            raise ValueError(f"Unsupported file format version {blob[0]}")
-        header = blob[:1 + ct_len]
-        ss = kem.decap_secret(header[1:])
+    if kem_alg == HYBRID_KEM:
+        return _decrypt_hybrid(kem_priv, blob)
 
-    nonce = blob[len(header):len(header) + NONCE_LEN]
-    ciphertext = blob[len(header) + NONCE_LEN:-TAG_LEN]
-    tag = blob[-TAG_LEN:]
-    cipher = AES.new(derive_key(ss, kem_alg), AES.MODE_GCM, nonce=nonce, mac_len=TAG_LEN)
-    cipher.update(header)
-    return cipher.decrypt_and_verify(ciphertext, tag)
+    with oqs.KeyEncapsulation(kem_alg, secret_key=kem_priv) as kem:
+        header_len = 1 + kem.details["length_ciphertext"]
+        if len(blob) < header_len + NONCE_LEN + TAG_LEN:
+            raise ValueError("Encrypted file is too short")
+        if blob[0] != FORMAT_SINGLE:
+            raise ValueError(f"Unexpected file format version {blob[0]}")
+        header = blob[:header_len]
+        ss = kem.decap_secret(header[1:])
+    return _open(derive_key(ss, kem_alg), header, blob[header_len:])
+
+
+def _encrypt_hybrid(kem_pub, data):
+    x_pub, pq_pub = kem_pub[:X25519_LEN], kem_pub[X25519_LEN:]
+
+    with oqs.KeyEncapsulation(HYBRID_PQ_KEM) as kem:
+        pq_ct, pq_ss = kem.encap_secret(pq_pub)
+    eph = ECC.generate(curve="Curve25519")
+    x_ss = _x25519(eph_priv=eph, static_pub=import_x25519_public_key(x_pub))
+
+    header = bytes([FORMAT_HYBRID]) + eph.public_key().export_key(format="raw") + pq_ct
+    # Both secrets feed the KDF together with the header and the recipient's
+    # X25519 key, so neither secret alone determines the key and pieces of
+    # different files cannot be mixed.
+    key = derive_key(pq_ss + x_ss, HYBRID_KEM, context=b"|" + header + x_pub)
+    return _seal(key, header, data)
+
+
+def _decrypt_hybrid(kem_priv, blob):
+    x_seed, pq_priv = kem_priv[:X25519_LEN], kem_priv[X25519_LEN:]
+
+    with oqs.KeyEncapsulation(HYBRID_PQ_KEM, secret_key=pq_priv) as kem:
+        header_len = 1 + X25519_LEN + kem.details["length_ciphertext"]
+        if len(blob) < header_len + NONCE_LEN + TAG_LEN:
+            raise ValueError("Encrypted file is too short")
+        if blob[0] != FORMAT_HYBRID:
+            raise ValueError(f"Unexpected file format version {blob[0]}")
+        header = blob[:header_len]
+        pq_ss = kem.decap_secret(header[1 + X25519_LEN:])
+
+    x_priv = import_x25519_private_key(x_seed)
+    # Raises ValueError for invalid (e.g. low-order) ephemeral public keys
+    x_ss = _x25519(static_priv=x_priv, eph_pub=import_x25519_public_key(header[1:1 + X25519_LEN]))
+    x_pub = x_priv.public_key().export_key(format="raw")
+    key = derive_key(pq_ss + x_ss, HYBRID_KEM, context=b"|" + header + x_pub)
+    return _open(key, header, blob[header_len:])
 
 #------------------------------------------------------------------------
 
@@ -76,8 +151,8 @@ def create_user(username):
 
 
     print(f"{BLUE}Choose KEM algorithm:{RESET}")
-    print(oqs.get_enabled_kem_mechanisms())
-    kem_alg = input("Enter KEM algorithm (default Kyber512): ") or "Kyber512"
+    print([HYBRID_KEM, *oqs.get_enabled_kem_mechanisms()])
+    kem_alg = input(f"Enter KEM algorithm (default {HYBRID_KEM}): ") or HYBRID_KEM
 
 
     with open(f"{user_dir}/config.txt", "w") as f:
@@ -91,13 +166,11 @@ def create_user(username):
         with open(f"{user_dir}/sig_priv.pem", "wb") as f:
             f.write(priv)
 
-    with oqs.KeyEncapsulation(kem_alg) as kem:
-        pub = kem.generate_keypair()
-        priv = kem.export_secret_key()
-        with open(f"{user_dir}/kem_pub.bin", "wb") as f:
-            f.write(pub)
-        with open(f"{user_dir}/kem_priv.bin", "wb") as f:
-            f.write(priv)
+    pub, priv = generate_kem_keypair(kem_alg)
+    with open(f"{user_dir}/kem_pub.bin", "wb") as f:
+        f.write(pub)
+    with open(f"{user_dir}/kem_priv.bin", "wb") as f:
+        f.write(priv)
 
     print(f"{GREEN}User '{username}' created with:\n- Signature: {sig_alg}\n- KEM: {kem_alg}{RESET}")
 
@@ -108,7 +181,7 @@ def create_user(username):
 
 def list_algorithms():
     print(f"{BLUE}Available KEM algorithms:{RESET}")
-    print(oqs.get_enabled_kem_mechanisms())
+    print([HYBRID_KEM, *oqs.get_enabled_kem_mechanisms()])
     print(f"{BLUE}Available Signature algorithms:{RESET}")
     print(oqs.get_enabled_sig_mechanisms())
 
