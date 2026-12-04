@@ -7,6 +7,20 @@ Code from my bachelor's thesis (TFG). It has two parts:
 - **Benchmarks** of post-quantum KEMs (ML-KEM, BIKE, FrodoKEM) and signature schemes (ML-DSA, Dilithium, Falcon, SPHINCS+, MAYO, CROSS) using [liboqs-python](https://github.com/open-quantum-safe/liboqs-python), plus the scripts that turn the results into charts and LaTeX tables.
 - **`tfg.py`**, an interactive CLI to create users with post-quantum key pairs, sign and verify files, and encrypt and decrypt files (KEM + AES-256-GCM).
 
+## Key results
+
+![Signature timings, NIST level 1](graphs/sig_level1.png)
+![Signature scheme sizes](graphs/sizes_sig.png)
+
+Mean of 1000 runs per operation (`results_1k/`), measured from Python on a VirtualBox VM (see [Limitations](#limitations)). KEM timings include AES over a 2 KiB message.
+
+- **ML-KEM is the best all-round KEM.** At level 1 it encapsulates in 0.042 ms against 0.51 ms for FrodoKEM-640 and has the smallest public key and ciphertext (800 and 768 bytes, against 9.6 and 9.8 KB for FrodoKEM-640).
+- **BIKE decapsulation is 15 to 23 times slower than its encapsulation**, depending on the level (1.55 ms against 0.10 ms at level 1).
+- **Falcon verifies very fast but signs slowly:** 0.053 ms to verify and 3.5 ms to sign for Falcon-512, with compact 752-byte signatures. It fits workloads that verify much more often than they sign, such as certificates.
+- **SPHINCS+ trades signature size and speed for a tiny public key.** Its 32-byte public key is the smallest, but SPHINCS+-SHA2-128f signs 6 to 39 times slower than the other level 1 schemes and produces 17 KB signatures.
+- **MAYO is the opposite trade-off:** MAYO-2 has the smallest signature (186 bytes) but a 4.9 KB public key.
+- **ML-DSA, the standardised version of Dilithium, performs on par with it:** at level 2 both have the same key and signature sizes and sign in 0.33 and 0.38 ms.
+
 ## Installation
 
 Tested on Linux with Python 3.14, liboqs 0.16.0 and liboqs-python 0.16.0.2.
