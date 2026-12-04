@@ -2,43 +2,25 @@ import os
 import json
 import matplotlib.pyplot as plt
 
-# Crear carpeta de salida si no existe
-os.makedirs("boxplots", exist_ok=True)
-
-# Cargar todos los JSON de la carpeta "results"
 results_dir = "results"
-files = [f for f in os.listdir(results_dir) if f.endswith(".json")]
+output_dir = "boxplots"
+os.makedirs(output_dir, exist_ok=True)
 
-# Filtrar archivos por tipo de algoritmo
+files = sorted(f for f in os.listdir(results_dir) if f.endswith(".json"))
+
+# Filter files by algorithm family
 mlkem_files = [f for f in files if "ML-KEM" in f]
 dilithium_files = [f for f in files if "Dilithium" in f]
 
-import math
 
-def plot_boxplot(data_dict, operation, output_file, title):
+def plot_boxplot(data_dict, output_file, title):
+    # Standard Tukey boxplot over every sample: box = Q1..Q3, whiskers reach
+    # the furthest sample within 1.5 * IQR, anything beyond is drawn as an outlier.
     plt.figure(figsize=(10, 6))
-    labels = []
-    filtered_data = []
-
-    for label, values in data_dict.items():
-        n = len(values)
-        if n < 2:
-            continue
-        mean_val = sum(values) / n
-        stdev = math.sqrt(sum((x - mean_val) ** 2 for x in values) / (n - 1))
-        ci95 = 1.96 * stdev / math.sqrt(n)
-
-        lower = mean_val - ci95
-        upper = mean_val + ci95
-        values_ci95 = [x for x in values if lower <= x <= upper]
-
-        if values_ci95:
-            labels.append(label)
-            filtered_data.append(values_ci95)
-
-    plt.boxplot(filtered_data, labels=labels, showmeans=True)
+    plt.boxplot(list(data_dict.values()), tick_labels=list(data_dict.keys()),
+                whis=1.5, showmeans=True)
     plt.ylabel("Time (ms)")
-    plt.title(f"{title} (Filtered by CI95)")
+    plt.title(title)
     plt.grid(True)
     plt.xticks(rotation=15)
     plt.tight_layout()
@@ -46,41 +28,26 @@ def plot_boxplot(data_dict, operation, output_file, title):
     plt.close()
     print(f"Saved boxplot to {output_file}")
 
-# ML-KEM: encrypt / decrypt
-for operation in ["encrypt", "decrypt"]:
+
+def load_times(fnames, operation):
     op_data = {}
-    for fname in mlkem_files:
-        path = os.path.join(results_dir, fname)
-        with open(path, "r") as f:
+    for fname in fnames:
+        with open(os.path.join(results_dir, fname), "r") as f:
             data = json.load(f)
         if operation in data and "times" in data[operation]:
-            label = fname.replace(".json", "")
-            op_data[label] = data[operation]["times"]
-    
-    if op_data:
-        plot_boxplot(
-            op_data,
-            operation,
-            f"boxplots/ML-KEM_{operation}_boxplot.png",
-            f"ML-KEM {operation.capitalize()} Time Distribution"
-        )
+            op_data[fname.replace(".json", "")] = data[operation]["times"]
+    return op_data
 
-# Dilithium: sign / verify
-for operation in ["sign", "verify"]:
-    op_data = {}
-    for fname in dilithium_files:
-        path = os.path.join(results_dir, fname)
-        with open(path, "r") as f:
-            data = json.load(f)
-        if operation in data and "times" in data[operation]:
-            label = fname.replace(".json", "")
-            op_data[label] = data[operation]["times"]
-    
-    if op_data:
-        plot_boxplot(
-            op_data,
-            operation,
-            f"boxplots/Dilithium_{operation}_boxplot.png",
-            f"Dilithium {operation.capitalize()} Time Distribution"
-        )
 
+for family, fnames, operations in [
+    ("ML-KEM", mlkem_files, ["encrypt", "decrypt"]),
+    ("Dilithium", dilithium_files, ["sign", "verify"]),
+]:
+    for operation in operations:
+        op_data = load_times(fnames, operation)
+        if op_data:
+            plot_boxplot(
+                op_data,
+                os.path.join(output_dir, f"{family}_{operation}_boxplot.png"),
+                f"{family} {operation.capitalize()} Time Distribution",
+            )
