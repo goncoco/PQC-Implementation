@@ -2,7 +2,7 @@ import os
 import json
 import matplotlib.pyplot as plt
 
-results_dir = "results"
+results_dir = "results_1k"
 output_dir = "boxplots"
 os.makedirs(output_dir, exist_ok=True)
 

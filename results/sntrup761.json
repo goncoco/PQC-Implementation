@@ -1,6 +1,0 @@
-{
-    "username": "sntrup761",
-    "signature_algorithm": "Dilithium2",
-    "kem_algorithm": "sntrup761",
-    "iterations": 1000
-}

@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 
 from levels import nist_level
 
-results_dir = "results"
+results_dir = "results_1k"
 output_dir = "graphs"
 os.makedirs(output_dir, exist_ok=True)
 
