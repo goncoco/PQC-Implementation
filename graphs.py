@@ -3,7 +3,7 @@ import json
 import math
 import matplotlib.pyplot as plt
 
-from levels import nist_level
+from algorithms import nist_level, sizes
 
 results_dir = "results_1k"
 output_dir = "graphs"
@@ -118,3 +118,35 @@ for prefix, family, algorithms, operations, ops_title in families:
                 source_dir=source_dir,
                 error=error,
             )
+
+# Key, ciphertext and signature sizes of every benchmarked algorithm, by level
+def plot_sizes(algorithms, fields, title, output_file):
+    labels = [f"{alg} (L{nist_level(alg)})" for alg in algorithms]
+    x = range(len(algorithms))
+    width = 0.4
+
+    fig, ax = plt.subplots(figsize=(12, 5))
+    for i, (field, legend) in enumerate(fields):
+        offset = (i - (len(fields) - 1) / 2) * width
+        ax.bar([p + offset for p in x], [sizes(alg)[field] for alg in algorithms], width, label=legend)
+
+    ax.set_yscale("log")
+    ax.set_ylabel("Size (bytes, log scale)")
+    ax.set_title(title)
+    ax.set_xticks(list(x))
+    ax.set_xticklabels(labels, rotation=45, ha="right")
+    ax.legend()
+    ax.grid(True, axis="y", linestyle='--', alpha=0.5)
+    plt.tight_layout()
+    plt.savefig(os.path.join(output_dir, output_file))
+    plt.close()
+
+
+def by_level(kind):
+    return [alg for (k, level), algs in sorted(groups.items()) if k == kind for alg in algs]
+
+
+plot_sizes(by_level("kem"), [("public_key", "public key"), ("ciphertext", "ciphertext")],
+           "KEM public key and ciphertext sizes", "sizes_kem.png")
+plot_sizes(by_level("sig"), [("public_key", "public key"), ("signature", "signature")],
+           "Signature scheme public key and signature sizes", "sizes_sig.png")

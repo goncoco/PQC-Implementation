@@ -58,11 +58,12 @@ The raw measurements are in `results*/`, one JSON per algorithm with every sampl
 .venv/bin/python tables.py                           # tables/results_1k.tex: LaTeX tables with mean, stdev and 95% CI
 ```
 
-Security levels come from `claimed_nist_level` in liboqs. Dilithium and SPHINCS+ are no longer shipped by liboqs 0.16, so their levels come from a fallback table in `levels.py`.
+Security levels come from `claimed_nist_level` in liboqs. Dilithium and SPHINCS+ are no longer shipped by liboqs 0.16, so their levels and sizes come from a fallback table in `algorithms.py`, taken from the liboqs 0.10.0 algorithm docs.
 
-`graphs.py` produces two kinds of chart:
+`graphs.py` produces three kinds of chart:
 
 - `{kem,sig}_level{N}.png` compares every algorithm of the same NIST level (mean with 95% CI). These use a logarithmic time axis because timings within a level span several orders of magnitude.
+- `sizes_kem.png` and `sizes_sig.png` show public key, ciphertext and signature sizes as reported by liboqs, on a logarithmic axis.
 - `{mlkem,dilithium}_{ci95,stdev}_{100,1000}.png` shows how ML-KEM and Dilithium scale with the parameter set, for the 100 and 1000 iteration runs, with error bars for either the 95% CI of the mean or ±1 standard deviation.
 
 ### Running the benchmarks

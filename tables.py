@@ -2,7 +2,7 @@ import os
 import json
 import math
 
-from levels import nist_level
+from algorithms import nist_level
 
 results_dir = "results_1k"
 kem_rows = []
