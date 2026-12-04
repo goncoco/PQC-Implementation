@@ -1,5 +1,7 @@
 # Post-quantum cryptography benchmarks with liboqs
 
+[![tests](https://github.com/goncoco/PQC-Implementation/actions/workflows/tests.yml/badge.svg)](https://github.com/goncoco/PQC-Implementation/actions/workflows/tests.yml)
+
 Code from my bachelor's thesis (TFG). It has two parts:
 
 - **Benchmarks** of post-quantum KEMs (ML-KEM, BIKE, FrodoKEM) and signature schemes (ML-DSA, Dilithium, Falcon, SPHINCS+, MAYO, CROSS) using [liboqs-python](https://github.com/open-quantum-safe/liboqs-python), plus the scripts that turn the results into charts and LaTeX tables.

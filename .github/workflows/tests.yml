@@ -1,0 +1,45 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+
+      # liboqs-python builds liboqs into ~/_oqs on first import; cache it
+      - uses: actions/cache@v4
+        with:
+          path: ~/_oqs
+          key: liboqs-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt cmake ninja
+
+      - name: Build liboqs (cached after the first run)
+        run: python -c "import oqs; print('liboqs', oqs.oqs_version())"
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Regenerate charts and tables
+        run: |
+          python graphs.py
+          python boxplots.py
+          python tables.py
+
+      - name: Check that the committed tables are reproducible
+        run: git diff --exit-code -- tables/
