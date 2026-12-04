@@ -49,19 +49,22 @@ The raw measurements are in `results*/`, one JSON per algorithm with every sampl
 
 | Directory | Contents |
 |---|---|
-| `results/` | 1000 iterations per algorithm. Used for the charts. `sntrup761.json` contains no measurements. |
-| `results_1k/` | A separate run of 1000 iterations. Used for the tables. |
-| `results_100/` | 100 iterations per algorithm. |
+| `results/` | 1000 iterations per algorithm. Used for the per-level charts and the boxplots. `sntrup761.json` contains no measurements. |
+| `results_1k/` | A separate run of 1000 iterations. Used for the tables and the 1000-iteration family charts. |
+| `results_100/` | 100 iterations per algorithm. Used for the 100-iteration family charts. |
 
 ```bash
-.venv/bin/python graphs2.py                          # graphs/{kem,sig}_level{N}.png: mean and 95% CI per NIST level
+.venv/bin/python graphs.py                           # graphs/: bar charts per NIST level and per family
 .venv/bin/python boxplots.py                         # boxplots/: full distribution for ML-KEM and Dilithium
 .venv/bin/python tables.py                           # tables/results_1k.tex: LaTeX tables with mean, stdev and 95% CI
 ```
 
 Security levels come from `claimed_nist_level` in liboqs. Dilithium and SPHINCS+ are no longer shipped by liboqs 0.16, so their levels come from a fallback table in `levels.py`.
 
-The other files in `graphs/` (`mlkem_*`, `dilithium_*`) are the earlier per-family charts made with `graphs.py` (mean with 95% CI) and `graphs_stdev.py` (mean with standard deviation). Those two scripts write to the current directory.
+`graphs.py` produces two kinds of chart:
+
+- `{kem,sig}_level{N}.png` compares every algorithm of the same NIST level (mean with 95% CI, data from `results/`).
+- `{mlkem,dilithium}_{ci95,stdev}_{100,1000}.png` shows how ML-KEM and Dilithium scale with the parameter set, for the 100 and 1000 iteration runs (`results_100/`, `results_1k/`), with error bars for either the 95% CI of the mean or ±1 standard deviation.
 
 ### Running the benchmarks
 

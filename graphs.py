@@ -1,37 +1,47 @@
-import json
-import matplotlib.pyplot as plt
 import os
-
+import json
 import math
+import matplotlib.pyplot as plt
 
-def plot_benchmark_bars(json_files, algorithms, operation_labels, title, ylabel, output_file):
+from levels import nist_level
+
+results_dir = "results"
+output_dir = "graphs"
+os.makedirs(output_dir, exist_ok=True)
+
+def compute_ci95(stdev, n):
+    return 1.96 * stdev / math.sqrt(n)
+
+def plot_benchmark_bars(json_files, algorithms, operation_labels, title, ylabel, output_file,
+                        source_dir=results_dir, error="ci95"):
+    # error="ci95": 95% confidence interval of the mean; error="stdev": +/- one standard deviation
     means = {label: [] for label in operation_labels}
-    ci95s = {label: [] for label in operation_labels}
+    errors = {label: [] for label in operation_labels}
 
     for alg_file in json_files:
-        with open(alg_file, 'r') as f:
+        with open(os.path.join(source_dir, alg_file), 'r') as f:
             data = json.load(f)
             for label in operation_labels:
                 if label in data and "mean" in data[label] and "stdev" in data[label]:
-                    mean = data[label]["mean"]
                     stdev = data[label]["stdev"]
-                    n = len(data[label]["times"])  # Obtener número de muestras
-                    ci95 = 1.96 * stdev / math.sqrt(n)
-
-                    means[label].append(mean)
-                    ci95s[label].append(ci95)
+                    n = len(data[label]["times"])
+                    means[label].append(data[label]["mean"])
+                    errors[label].append(compute_ci95(stdev, n) if error == "ci95" else stdev)
+                else:
+                    means[label].append(0)
+                    errors[label].append(0)
 
     x = range(len(algorithms))
     width = 0.35
 
     fig, ax = plt.subplots()
     for i, label in enumerate(operation_labels):
-        offset = (i - len(operation_labels)/2) * width
+        offset = (i - (len(operation_labels) - 1) / 2) * width
         ax.bar(
             [p + offset for p in x],
             means[label],
             width,
-            yerr=ci95s[label],
+            yerr=errors[label],
             capsize=5,
             label=label
         )
@@ -39,39 +49,66 @@ def plot_benchmark_bars(json_files, algorithms, operation_labels, title, ylabel,
     ax.set_ylabel(ylabel)
     ax.set_title(title)
     ax.set_xticks(list(x))
-    ax.set_xticklabels(algorithms, rotation=45)
+    ax.set_xticklabels(algorithms, rotation=45, ha="right")
     ax.legend()
     ax.grid(True, linestyle='--', alpha=0.5)
     plt.tight_layout()
-    plt.savefig(output_file)
+    plt.savefig(os.path.join(output_dir, output_file))
     plt.close()
 
+# Group every benchmarked algorithm by type and by its real NIST level
+groups = {}
+for fname in sorted(os.listdir(results_dir)):
+    if not fname.endswith(".json"):
+        continue
+    with open(os.path.join(results_dir, fname)) as f:
+        data = json.load(f)
+    alg = fname[:-len(".json")]
+    if "encrypt" in data:
+        kind = "kem"
+    elif "sign" in data:
+        kind = "sig"
+    else:
+        print(f"Skipping {alg}: no measurements in {results_dir}/")
+        continue
+    groups.setdefault((kind, nist_level(alg)), []).append(alg)
 
-# ------------------------
-# Paths to JSON result files
-kem_algorithms = ['ML-KEM-512', 'ML-KEM-768', 'ML-KEM-1024']
-kem_files = [f"results_100/{alg}.json" for alg in kem_algorithms]
+for (kind, level), algorithms in sorted(groups.items()):
+    if len(algorithms) < 2:
+        print(f"Skipping {kind} level {level}: only {algorithms[0]}, nothing to compare")
+        continue
+    if kind == "kem":
+        title, operations = f"KEM Level {level} Encryption/Decryption", ["encrypt", "decrypt"]
+    else:
+        title, operations = f"Signature Level {level} Sign/Verify", ["sign", "verify"]
+    plot_benchmark_bars(
+        json_files=[f"{alg}.json" for alg in algorithms],
+        algorithms=algorithms,
+        operation_labels=operations,
+        title=title,
+        ylabel="Time (ms)",
+        output_file=f"{kind}_level{level}.png"
+    )
 
-dilithium_algorithms = ['Dilithium2', 'Dilithium3', 'Dilithium5']
-dilithium_files = [f"results_100/{alg}.json" for alg in dilithium_algorithms]
+# Per-family charts: how cost grows with the parameter set, for the 100 and
+# 1000 iteration runs, with either error bar type
+families = [
+    ("mlkem", "ML-KEM", ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"], ["encrypt", "decrypt"], "Encryption/Decryption"),
+    ("dilithium", "Dilithium", ["Dilithium2", "Dilithium3", "Dilithium5"], ["sign", "verify"], "Signature/Verification"),
+]
+runs = [("results_100", 100), ("results_1k", 1000)]
+error_types = [("ci95", "95% CI"), ("stdev", "±1 stdev")]
 
-# ------------------------
-# Generate KEM graph
-plot_benchmark_bars(
-    json_files=kem_files,
-    algorithms=kem_algorithms,
-    operation_labels=["encrypt", "decrypt"],
-    title="ML-KEM Encryption/Decryption Performance",
-    ylabel="Time (ms)",
-    output_file="kem_performance.png"
-)
-
-# Generate Dilithium graph
-plot_benchmark_bars(
-    json_files=dilithium_files,
-    algorithms=dilithium_algorithms,
-    operation_labels=["sign", "verify"],
-    title="Dilithium Signature/Verification Performance",
-    ylabel="Time (ms)",
-    output_file="dilithium_performance.png"
-)
+for prefix, family, algorithms, operations, ops_title in families:
+    for source_dir, n in runs:
+        for error, error_label in error_types:
+            plot_benchmark_bars(
+                json_files=[f"{alg}.json" for alg in algorithms],
+                algorithms=algorithms,
+                operation_labels=operations,
+                title=f"{family} {ops_title}\n{n} iterations, error bars: {error_label}",
+                ylabel="Time (ms)",
+                output_file=f"{prefix}_{error}_{n}.png",
+                source_dir=source_dir,
+                error=error,
+            )
