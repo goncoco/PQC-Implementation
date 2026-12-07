@@ -109,3 +109,7 @@ The KEM benchmark still uses AES-CBC with a fixed IV, as when the results were m
 - **Boxplots.** They discarded every sample outside mean ± 95% CI of the mean, which removed most of the data (975 of 1000 samples for Dilithium2 signing). They now show all samples with standard 1.5 IQR whiskers.
 - **CLI encryption.** Files were encrypted with AES-CBC, an all-zero IV and no integrity check, and the AES key was the first 32 bytes of the shared secret, which made it AES-128 or AES-192 for FrodoKEM-640 and FrodoKEM-976. It now uses HKDF-SHA256 and AES-256-GCM with a random nonce, and a test checks that flipping a single bit makes decryption fail.
 - **Hybrid key exchange.** The CLI adds `X25519+ML-KEM-768` as its default KEM (it was Kyber512).
+
+## License
+
+[MIT](LICENSE)
